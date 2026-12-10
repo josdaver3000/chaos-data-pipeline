@@ -6,3 +6,4 @@ pyyaml
 pandas
 pyarrow
 pytest
+duckdb
