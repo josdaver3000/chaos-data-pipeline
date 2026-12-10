@@ -1,9 +1,9 @@
-"""DAG: bronze -> silver para el dataset de ventas.
+"""DAG: bronze -> silver -> gold para el dataset de ventas.
 
 Airflow solo ORQUESTA (cuándo corre, en qué orden, qué hacer si falla).
-La lógica de limpieza vive en transform/ y ya está probada con pytest.
+La lógica vive en transform/ y sql/gold/, y ya está probada con pytest.
 
-Flujo:  check_bronze  ->  build_silver  ->  quality_gate
+Flujo:  check_bronze  ->  build_silver  ->  quality_gate  ->  build_gold
 """
 import argparse
 import sys
@@ -18,19 +18,20 @@ sys.path.insert(0, f"{PROJECT}/transform")
 
 BRONZE_BUCKET = "bronze"
 SILVER_BUCKET = "silver"
+GOLD_BUCKET = "gold"
 PREFIX = "ventas"
 MAX_QUARANTINE_RATIO = 0.10  # si más del 10% de los registros van a cuarentena, la corrida falla
 
 
 @dag(
     dag_id="bronze_to_silver_ventas",
-    description="Limpia bronze y reconstruye silver (Parquet) con reglas en schemas/ventas.yaml",
+    description="Limpia bronze, reconstruye silver (Parquet) y calcula las tablas gold con DuckDB",
     schedule="*/15 * * * *",              # cada 15 minutos
     start_date=datetime(2026, 10, 1),
     catchup=False,                         # no ejecutar corridas atrasadas
     max_active_runs=1,                     # nunca dos corridas a la vez
     default_args={"retries": 2, "retry_delay": timedelta(minutes=1)},
-    tags=["silver", "ventas"],
+    tags=["silver", "gold", "ventas"],
 )
 def bronze_to_silver_ventas():
 
@@ -69,7 +70,24 @@ def bronze_to_silver_ventas():
                 f"Cuarentena {ratio:.1%} supera el máximo permitido ({MAX_QUARANTINE_RATIO:.0%})"
             )
 
-    quality_gate(build_silver(check_bronze()))
+    @task
+    def build_gold() -> dict:
+        """Calcula las tablas de agregados (gold) con DuckDB a partir de silver."""
+        from build_gold import run
+        from run_silver import make_s3
+
+        args = argparse.Namespace(
+            sql_dir=f"{PROJECT}/sql/gold",
+            silver_bucket=SILVER_BUCKET,
+            gold_bucket=GOLD_BUCKET,
+            prefix=PREFIX,
+        )
+        report = run(make_s3(), args)
+        print(f"Gold listo: {report['tables']}")
+        return report
+
+    gate = quality_gate(build_silver(check_bronze()))
+    gate >> build_gold()
 
 
 bronze_to_silver_ventas()

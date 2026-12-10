@@ -31,6 +31,7 @@ x-airflow-common: &airflow-common
     - ./logs:/opt/airflow/logs
     - ./transform:/opt/airflow/project/transform:ro
     - ./schemas:/opt/airflow/project/schemas:ro
+    - ./sql:/opt/airflow/project/sql:ro
 
 services:
   redpanda:
